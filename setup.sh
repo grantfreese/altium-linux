@@ -1404,8 +1404,9 @@ WINE_VERSION="$(wine --version)"
 WINE_VERSION="${WINE_VERSION#wine-}"
 WINE_VERSION="${WINE_VERSION%% *}"
 info "Wine $WINE_VERSION"
-if [[ "$WINE_VERSION" != "$WINE_VERSION_EXPECTED" ]]; then
-    warn "the Direct2D patch was made for Wine $WINE_VERSION_EXPECTED; it may not apply to $WINE_VERSION"
+if [[ "$WINE_VERSION" != "$WINE_VERSION_EXPECTED" && ! -f "$SCRIPT_DIR/src/d2d1-altium-$WINE_VERSION.patch" ]]; then
+    # (only Altium 21 uses the Direct2D patch; Altium 26 uses the SHFolder.dll proxy instead)
+    warn "the Direct2D patch (Altium 21) was made for Wine $WINE_VERSION_EXPECTED; it may not apply to $WINE_VERSION"
 fi
 
 WORK="$(mktemp -d)"
