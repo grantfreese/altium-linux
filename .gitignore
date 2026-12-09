@@ -5,3 +5,4 @@ offline-cache/
 __pycache__/
 
 settings.yml
+*.zip

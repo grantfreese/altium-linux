@@ -2,3 +2,4 @@
 # Tested Altium Designer versions
 
 - 21.5.1
+- 26.11.1
