@@ -1,0 +1,14 @@
+LIBRARY gdi32.dll
+EXPORTS
+GetCurrentObject
+GetObjectW
+CreateDIBSection
+CreateCompatibleDC
+SelectObject
+DeleteDC
+DeleteObject
+GdiFlush
+BitBlt
+PatBlt
+GdiAlphaBlend
+GdiTransparentBlt

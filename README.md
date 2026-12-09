@@ -30,12 +30,18 @@ Example:
     ./setup.sh --installer OfflineSetup_Altium_Designer_Public_21_5_1.zip \
         --drive 'M:=~/library-altium' --non-interactive
 
-Requires: Debian/Ubuntu, Altium Designer offline installer, Altium license.
+Requires: Debian/Ubuntu or Fedora (dnf; Wine from Fedora's repositories, untested), Altium Designer offline installer, Altium license.
 
 Tested with:
 - Linux Mint 22.2
 - WineHQ 11.0
 - Altium Designer 21.5.1
+
+Altium Designer 26.x (untested here; first adaptation): installer name `OfflineSetup_Altium_Designer_Public_26_11_1.zip`
+(or its unpacked `Installer.Exe`), for Altium 26 setup uses the fixes of
+[altium-on-linux](https://github.com/FaulknerMassimo/altium-on-linux) (MIT, `src/altium26`): browser sign-in
+shims, the SHFolder.dll proxy, WPF software rendering, `DOTNET_SYSTEM_GLOBALIZATION_USENLS=1`. Not ported: the
+Vulkan present-wait layer, the fd guard and Hyprland rules (they target Bottles/Proton and Hyprland).
 
 Untested: other Altium versions, online installer, offline PCs.
 

@@ -184,6 +184,7 @@ cat > "$LAUNCHER" <<EOF
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG="\${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="winemenubuilder.exe=d"
+export DOTNET_SYSTEM_GLOBALIZATION_USENLS=1
 for arg in "\$@"; do
     shift
     if [ -e "\$arg" ]; then

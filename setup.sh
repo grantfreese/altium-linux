@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-2.1-or-later
-# Sets up Altium Designer under Wine on a Debian/Ubuntu-based Linux system (tested on Linux Mint 22.2).
+# Sets up Altium Designer under Wine on a Debian/Ubuntu-based or Fedora Linux system (tested on Linux Mint 22.2).
 #
 # Run without arguments for an interactive setup (menus for the installer, Wine prefix, license and
 # options). Options given on the command line pre-fill the menus.
@@ -73,10 +73,19 @@ DXVK_SHA256="40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608"  
 WINETRICKS_VERSION="20260125"
 WINETRICKS_SHA256="431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"   # src/winetricks
 WINETRICKS_VERBS="corefonts vcrun2019 dotnet48 gdiplus msxml6"
-# apt packages setup needs (plus winehq-stable from WineHQ's repository, with i386 enabled)
+# Package manager: apt (Debian/Ubuntu/Mint, Wine from WineHQ's repository) or dnf (Fedora, Wine from Fedora)
+if command -v apt-get >/dev/null; then PKG_MGR=apt
+elif command -v dnf >/dev/null; then PKG_MGR=dnf
+else PKG_MGR=""; fi
+# Packages setup needs (apt: plus winehq-stable from WineHQ's repository, with i386 enabled)
 APT_PACKAGES="python3 wget ca-certificates zip unzip xz-utils cabextract binutils icoutils desktop-file-utils xdg-utils
     shared-mime-info gcc make flex bison pkg-config gcc-mingw-w64-x86-64 fonts-open-sans fonts-dejavu-core
-    fonts-liberation fonts-liberation-sans-narrow fonts-noto-core fonts-noto-cjk"
+    fonts-liberation fonts-liberation-sans-narrow fonts-noto-core fonts-noto-cjk clang lld llvm"
+# Fedora equivalents ("wine" brings wine-core for x86_64 and i686)
+DNF_PACKAGES="python3 wget ca-certificates zip unzip xz cabextract binutils icoutils desktop-file-utils xdg-utils
+    shared-mime-info gcc make flex bison pkgconf-pkg-config mingw64-gcc open-sans-fonts dejavu-sans-fonts
+    liberation-sans-fonts liberation-narrow-fonts google-noto-sans-ethiopic-fonts google-noto-sans-cjk-fonts clang lld llvm wine"
+if [[ "$PKG_MGR" == dnf ]]; then PACKAGES="$DNF_PACKAGES"; WINE_PKG=wine; else PACKAGES="$APT_PACKAGES"; WINE_PKG=winehq-stable; fi
 # Altium versions tested with this setup ("- 21.5.1" lines); others get a warning.
 TESTED_VERSIONS="$(sed -n 's/^- *\([0-9][0-9.]*\).*/\1/p' "$SCRIPT_DIR/tested_altium_versions.md" 2>/dev/null | paste -sd' ' -)"
 # Made by the menu's "Prepare offline install": the downloads setup needs (other than apt packages).
@@ -215,13 +224,17 @@ winetricks() { get_winetricks || return 1; sh "$WINETRICKS" "$@"; }
 
 # ---- dependencies
 
-pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+pkg_installed() {
+    if [[ "$PKG_MGR" == dnf ]]; then rpm -q --whatprovides "$1" >/dev/null 2>&1
+    else dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; fi
+}
 
 missing_deps() {
     local p
-    for p in $APT_PACKAGES winehq-stable; do
+    for p in $PACKAGES; do
         pkg_installed "$p" || echo "$p"
     done
+    [[ "$PKG_MGR" == dnf ]] || pkg_installed winehq-stable || echo winehq-stable
     [[ -f "$OFFLINE_DIR/winetricks-$WINETRICKS_VERSION" || -f "$CACHE_DIR/winetricks-$WINETRICKS_VERSION" ]] \
         || echo "winetricks"
 }
@@ -230,26 +243,26 @@ plan_deps() {
     local p
     . /etc/os-release
     CODENAME="${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}"
-    command -v apt-get >/dev/null || die "only apt-based distributions (Debian/Ubuntu/Mint) are supported"
-    [[ -n "$CODENAME" ]] || die "can't determine the distribution codename"
+    [[ -n "$PKG_MGR" ]] || die "only apt-based (Debian/Ubuntu/Mint) and dnf-based (Fedora) distributions are supported"
+    [[ "$PKG_MGR" == dnf || -n "$CODENAME" ]] || die "can't determine the distribution codename"
     NEED_PKGS=()
-    for p in $APT_PACKAGES; do
+    for p in $PACKAGES; do
         pkg_installed "$p" || NEED_PKGS+=("$p")
     done
+    REMOVE_PKGS=() ADD_I386=0 ADD_WINEHQ_REPO=0 NEED_WINETRICKS=0
+    if [[ "$PKG_MGR" == apt ]]; then
     pkg_installed winehq-stable || NEED_PKGS+=(winehq-stable)
     # Distribution Wine packages conflict with WineHQ's.
-    REMOVE_PKGS=()
     if ! pkg_installed winehq-stable; then
         for p in wine wine64 wine32:i386 libwine libwine:i386 fonts-wine wine-binfmt wine64-preloader wine32-preloader:i386 winetricks; do
             pkg_installed "$p" && REMOVE_PKGS+=("$p")
         done
     fi
-    ADD_I386=0 ADD_WINEHQ_REPO=0
     if ! pkg_installed winehq-stable; then
         dpkg --print-foreign-architectures | grep -qx i386 || ADD_I386=1
         [[ -f "/etc/apt/sources.list.d/winehq-$CODENAME.sources" ]] || ADD_WINEHQ_REPO=1
     fi
-    NEED_WINETRICKS=0
+    fi
     [[ -f "$OFFLINE_DIR/winetricks-$WINETRICKS_VERSION" || -f "$CACHE_DIR/winetricks-$WINETRICKS_VERSION" ]] || NEED_WINETRICKS=1
 }
 
@@ -257,7 +270,7 @@ deps_summary() {
     [[ $ADD_I386 -eq 0 ]] || echo "- Enable i386 architecture"
     [[ $ADD_WINEHQ_REPO -eq 0 ]] || echo "- Add WineHQ apt repository ($CODENAME)"
     [[ ${#REMOVE_PKGS[@]} -eq 0 ]] || echo "- Remove distribution Wine packages: ${REMOVE_PKGS[*]}"
-    [[ ${#NEED_PKGS[@]} -eq 0 ]] || echo "- Install apt packages: ${NEED_PKGS[*]}"
+    [[ ${#NEED_PKGS[@]} -eq 0 ]] || echo "- Install $PKG_MGR packages: ${NEED_PKGS[*]}"
     [[ $NEED_WINETRICKS -eq 0 ]] || echo "- Download winetricks $WINETRICKS_VERSION"
     return 0
 }
@@ -285,10 +298,14 @@ install_deps() {   # [1: don't ask]
         if [[ ${#REMOVE_PKGS[@]} -gt 0 ]]; then
             sudo apt-get remove -y "${REMOVE_PKGS[@]}"
         fi
+        if [[ "$PKG_MGR" == dnf ]]; then
+            [[ ${#NEED_PKGS[@]} -eq 0 ]] || sudo dnf install -y "${NEED_PKGS[@]}"
+        else
         sudo apt-get update
         if [[ ${#NEED_PKGS[@]} -gt 0 ]]; then
             # winehq-stable needs its recommends (wine-stable-i386 etc.)
             sudo apt-get install -y --install-recommends "${NEED_PKGS[@]}"
+        fi
         fi
     fi
     info "winetricks $WINETRICKS_VERSION"
@@ -1189,10 +1206,10 @@ $res"
 - Download winetricks packages (Microsoft runtimes and fonts)
 - Save to $OFFLINE_DIR (about 1.7 GB)
 
-Required apt packages:
-winehq-stable $WINE_VERSION_EXPECTED (from WineHQ, amd64 and i386) $(echo $APT_PACKAGES)" --head "Confirm actions?" \
-                    --red "Required apt packages:" \
-                    --warn "NOTE: Run 'sudo dpkg --add-architecture i386' before installing i386 wine package" >/dev/null || continue
+Required $PKG_MGR packages:
+$( [[ "$PKG_MGR" == dnf ]] || echo "winehq-stable $WINE_VERSION_EXPECTED (from WineHQ, amd64 and i386)" ) $(echo $PACKAGES)" --head "Confirm actions?" \
+                    --red "Required $PKG_MGR packages:" \
+                    --warn "$( [[ "$PKG_MGR" == dnf ]] || echo "NOTE: Run 'sudo dpkg --add-architecture i386' before installing i386 wine package" )" >/dev/null || continue
                 # shown on the normal screen, since downloads can take a while
                 printf '%s' "${RMCUP:-}"
                 if prepare_offline; then res="Done: $OFFLINE_DIR ($(du -sh "$OFFLINE_DIR" | cut -f1))"; else res="Not complete; see the terminal output."; fi
@@ -1311,7 +1328,7 @@ if [[ -z "$INTERACTIVE" ]]; then
     [[ ! -t 0 || ! -t 1 ]] || INTERACTIVE=1
 fi
 if [[ "$INTERACTIVE" -eq 1 ]]; then
-    command -v python3 >/dev/null || die "the interactive setup needs python3 (sudo apt install python3); or use --non-interactive"
+    command -v python3 >/dev/null || die "the interactive setup needs python3 (install python3 with your package manager); or use --non-interactive"
     # All menus share one alternate screen: each tui.py run uses a copy of the terminal description
     # without the codes that switch to and from it, so the shell's screen doesn't flash in between.
     TUI_TERMINFO="$(mktemp -d)"
@@ -1371,6 +1388,9 @@ done
 # winemenubuilder would turn Windows file associations (Altium's, .NET's) into Linux desktop entries
 # and MIME types (dozens of wine-extension-*.desktop files); keep it off for everything this script runs.
 export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='winemenubuilder.exe=d'
+# .NET (the Altium 26 installer and Altium itself) would load ICU through Wine's icu.dll, which only
+# forwards to a library Wine doesn't ship, and abort; this makes it use Windows NLS instead.
+export DOTNET_SYSTEM_GLOBALIZATION_USENLS=1
 DRIVE_C="$PREFIX/drive_c"
 
 # ---------------------------------------------------------------- packages
@@ -1458,13 +1478,44 @@ while IFS='=' read -r from to; do
 done <<< "$FONT_REPLACEMENTS"
 info "Windows UI fonts mapped to free Linux fonts (Segoe UI -> Open Sans, ...)"
 
+# ---------------------------------------------------------------- Altium 26 helpers
+#
+# Altium Designer 26 needs a few more fixes than 21 (from the MIT-licensed altium-on-linux project,
+# https://github.com/FaulknerMassimo/altium-on-linux; sources in src/altium26):
+#   start.exe  in syswow64: the installer's sign-in opens the browser through it (Wine's own start.exe
+#              overflows a buffer on long URLs)
+#   cmd.exe    next to X2.EXE: the same for Altium's own sign-in
+#   SHFolder.dll  next to X2.EXE: a proxy that supplies user32 functions Wine lacks (without them the
+#              File menu raises External exception C06D007F), raw RSA for Simbeor, schematic text,
+#              layered windows, and workarounds for hangs and crashes
+# These replace the bcrypt.dll and d2d1.dll stand-ins used for Altium 21.
+
+AD26_HELPERS="$CACHE_DIR/ad26-helpers-$(cat "$SCRIPT_DIR"/src/altium26/*/* "$SCRIPT_DIR/src/altium26/build.sh" | sha256sum | cut -c1-12)"
+build_ad26_helpers() {
+    [[ -f "$AD26_HELPERS/SHFolder.dll" ]] && return 0
+    info "Building the Altium 26 helpers (cmd.exe, start.exe, SHFolder.dll)"
+    mkdir -p "$CACHE_DIR"
+    "$SCRIPT_DIR/src/altium26/build.sh" "$AD26_HELPERS.tmp" > "$WORK/ad26-build.log" 2>&1 \
+        || { tail -20 "$WORK/ad26-build.log"; rm -rf "$AD26_HELPERS.tmp"; die "building the Altium 26 helpers failed (needs clang, lld, llvm)"; }
+    rm -rf "$AD26_HELPERS.tmp/obj"
+    mv "$AD26_HELPERS.tmp" "$AD26_HELPERS"
+}
+install_file() {   # <source> <destination>; an existing different file is kept as <destination>.bak
+    if [[ -f "$2" ]] && ! cmp -s "$1" "$2" && [[ ! -f "$2.bak" ]]; then cp -p "$2" "$2.bak"; fi
+    cp "$1" "$2"
+}
+
 # ---------------------------------------------------------------- altium installer
 
 BUILD="$(find_build "$PREFIX")"
 if [[ -z "$BUILD" || "$RUN_INSTALLER" -eq 1 ]]; then
     [[ -n "$INSTALLER" ]] || die "no installer given"
     # the version in the installer's name (21.5.1, or just 21 for the online installer)
-    if [[ "$(basename "${INSTALLER,,}")" =~ designer[^0-9]{0,12}([0-9]+([_.][0-9]+){0,2}) ]]; then
+    INSTALLER_NAME="$(basename "${INSTALLER,,}")"
+    # an unpacked 26.x offline installer is <folder with the version>/Installer.Exe
+    [[ "$INSTALLER_NAME" != installer.exe ]] || INSTALLER_NAME="$(basename "$(dirname "$(realpath "$INSTALLER")")" | tr 'A-Z' 'a-z')"
+    INSTALLER_VERSION=""
+    if [[ "$INSTALLER_NAME" =~ designer[^0-9]{0,12}([0-9]+([_.][0-9]+){0,2}) ]]; then
         INSTALLER_VERSION="${BASH_REMATCH[1]//_/.}"
         [[ " $TESTED_VERSIONS " == *" $INSTALLER_VERSION "* ]] \
             || warn "Altium $INSTALLER_VERSION not tested with this installer (tested: $TESTED_VERSIONS)"
@@ -1480,17 +1531,18 @@ if [[ -z "$BUILD" || "$RUN_INSTALLER" -eq 1 ]]; then
             || warn "online installer: it downloads Altium and needs network access and an Altium account; untested under Wine"
     elif [[ "${INSTALLER,,}" == *.zip ]]; then
         INSTALLER_DIR="$CACHE_DIR/installer"
-        UNPACKED=1
+        UNPACKED="$INSTALLER_DIR"
         info "Unpacking $(basename "$INSTALLER") into $INSTALLER_DIR"
         rm -rf "$INSTALLER_DIR"
         mkdir -p "$INSTALLER_DIR"
         unzip -q "$INSTALLER" -d "$INSTALLER_DIR" || die "failed to unpack $INSTALLER"
         chmod -R u+rwX "$INSTALLER_DIR"
-        SETUP_EXE="$(find "$INSTALLER_DIR" -maxdepth 1 -iname 'AltiumDesigner*Setup.exe' | head -1)"
+        SETUP_EXE="$(find "$INSTALLER_DIR" -maxdepth 2 \( -iname 'AltiumDesigner*Setup.exe' -o -iname 'Installer.exe' \) | head -1)"
+        [[ -z "$SETUP_EXE" ]] || INSTALLER_DIR="$(dirname "$SETUP_EXE")"
     else
         die "unsupported installer (expected a .zip or .exe file): $INSTALLER"
     fi
-    [[ -n "$SETUP_EXE" && -f "$SETUP_EXE" ]] || die "no AltiumDesigner*Setup.exe found for $INSTALLER"
+    [[ -n "$SETUP_EXE" && -f "$SETUP_EXE" ]] || die "no AltiumDesigner*Setup.exe or Installer.Exe found for $INSTALLER"
 
     # Altium's splash is always on top, and the dialogs of its first start open behind it, so it looks
     # stuck if Altium is launched from the installer's last page. The setting that turns the splash
@@ -1502,6 +1554,11 @@ if [[ -z "$BUILD" || "$RUN_INSTALLER" -eq 1 ]]; then
     new_builds() { comm -13 <(sort <<< "$BUILDS_BEFORE") <(builds | sort); }
     BUILDS_BEFORE="$(builds)"
 
+    if [[ -z "$INSTALLER_VERSION" || "${INSTALLER_VERSION%%.*}" -ge 26 ]]; then
+        build_ad26_helpers
+        install_file "$AD26_HELPERS/start.exe" "$DRIVE_C/windows/syswow64/start.exe"
+        info "start.exe shim installed (the installer's browser sign-in)"
+    fi
     info "Running the Altium installer. Complete it in its window."
     echo "    The default install folder works. At the end, either leave Altium unlaunched or close it"
     echo "    once it has started; setup continues after all of the installer's processes exit."
@@ -1515,8 +1572,21 @@ if [[ -z "$BUILD" || "$RUN_INSTALLER" -eq 1 ]]; then
         sleep 1
     done
     wait "$INSTALLER_PID" || true
+    # wineserver -w would wait for Wine's services too, and Altium's installer leaves some running for
+    # good (MicrosoftEdgeUpdate.exe, mscorsvw.exe). Wait until only those are left, then stop them.
+    wine_services='services.exe|winedevice.exe|svchost.exe|plugplay.exe|rpcss.exe|lsass.exe|explorer.exe|mscorsvw.exe|MicrosoftEdgeUpdate.exe|conhost.exe'
+    while :; do
+        busy=""
+        while read -r pid; do
+            [[ "$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^WINEPREFIX=//p')" == "$PREFIX" ]] || continue
+            tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qiE "\\\\($wine_services)( |$)" || busy=1
+        done < <(pgrep -u "$USER" -f '^[A-Za-z]:\\' || true)
+        [[ -z "$busy" ]] && break
+        sleep 2
+    done
+    wineserver -k || true
     wineserver -w
-    [[ -z "$UNPACKED" ]] || rm -rf "$INSTALLER_DIR"
+    [[ -z "$UNPACKED" ]] || rm -rf "$UNPACKED"
 
     NEW_BUILD="$(new_builds | grep -o '[0-9A-Fa-f-]\{36\}' | head -1 || true)"
     BUILD="$(find_build "$PREFIX" "$NEW_BUILD")"
@@ -1639,6 +1709,27 @@ if [[ -n "$LICENSE" ]]; then
     apply_license "$PREFIX" "$GUID" | while read -r line; do info "$line"; done
 fi
 
+SYS32="$DRIVE_C/windows/system32"
+BACKUP="$PREFIX/.altium-setup-backup"
+mkdir -p "$BACKUP"
+
+if [[ "$AD_MAJOR" -ge 26 ]]; then
+
+# ---------------------------------------------------------------- altium 26 fixes (see "Altium 26 helpers")
+
+build_ad26_helpers
+install_file "$AD26_HELPERS/cmd.exe" "$AD_DIR/cmd.exe"
+install_file "$AD26_HELPERS/SHFolder.dll" "$AD_DIR/SHFolder.dll"
+install_file "$AD26_HELPERS/start.exe" "$DRIVE_C/windows/syswow64/start.exe"
+wine reg add 'HKCU\Software\Wine\AppDefaults\X2.EXE\DllOverrides' /v shfolder /d 'native,builtin' /f >/dev/null
+# WPF (the installer, parts of Altium) can draw black windows with hardware rendering.
+wine reg add 'HKCU\Software\Microsoft\Avalon.Graphics' /v DisableHWAcceleration /t REG_DWORD /d 1 /f >/dev/null
+# Sign in through the system browser; the embedded WebView2 sign-in stays blank under Wine.
+wine reg add "HKCU\\Software\\Altium\\$BUILD_KEY\\DesignExplorer\\Preferences\\AltiumPortal\\Account" /v UnifiedLogin /d 1 /f >/dev/null
+info "Altium 26 fixes installed (cmd.exe, SHFolder.dll, browser sign-in)"
+
+else
+
 # ---------------------------------------------------------------- simbeor (impedance calculations)
 #
 # Simbeor's license check decrypts with BCryptDecrypt(BCRYPT_PAD_NONE), which Wine doesn't implement.
@@ -1665,20 +1756,32 @@ wine reg add 'HKCU\Software\Wine\AppDefaults\X2.EXE\DllOverrides' /v bcrypt /d '
 # substitute its own copy.
 
 # (named after the Wine version and the patch, so a changed patch is rebuilt)
-D2D1_DLL="$CACHE_DIR/d2d1-$WINE_VERSION-$(sha256sum "$SCRIPT_DIR/src/d2d1-altium.patch" | cut -c1-12).dll"
+# src/d2d1-altium-<version>.patch is used for that exact Wine version; otherwise src/d2d1-altium.patch (for $WINE_VERSION_EXPECTED).
+D2D1_PATCH="$SCRIPT_DIR/src/d2d1-altium-$WINE_VERSION.patch"
+[[ -f "$D2D1_PATCH" ]] || D2D1_PATCH="$SCRIPT_DIR/src/d2d1-altium.patch"
+D2D1_DLL="$CACHE_DIR/d2d1-$WINE_VERSION-$(sha256sum "$D2D1_PATCH" | cut -c1-12).dll"
 if [[ ! -f "$D2D1_DLL" ]]; then
-    info "Building patched d2d1.dll for Wine $WINE_VERSION"
     mkdir -p "$CACHE_DIR"
-    TARBALL="$(fetch "wine-$WINE_VERSION.tar.xz" "$(wine_source_url "$WINE_VERSION")" \
-        "$( [[ "$WINE_VERSION" != "$WINE_VERSION_EXPECTED" ]] || echo "$WINE_SRC_SHA256")")" \
-        || die "couldn't get the Wine $WINE_VERSION source"
-    tar xf "$TARBALL" -C "$WORK"
-    patch -d "$WORK/wine-$WINE_VERSION" -p1 < "$SCRIPT_DIR/src/d2d1-altium.patch" \
-        || die "the Direct2D patch doesn't apply to Wine $WINE_VERSION"
+    # The patch is for $WINE_VERSION_EXPECTED. If it doesn't apply to the installed Wine's source (newer
+    # releases, e.g. Fedora's), build d2d1.dll from the $WINE_VERSION_EXPECTED source instead.
+    SRC_VERSION="$WINE_VERSION"
+    for attempt in 1 2; do
+        info "Building patched d2d1.dll from the Wine $SRC_VERSION source"
+        rm -rf "$WORK/wine-$SRC_VERSION"
+        TARBALL="$(fetch "wine-$SRC_VERSION.tar.xz" "$(wine_source_url "$SRC_VERSION")" \
+            "$( [[ "$SRC_VERSION" != "$WINE_VERSION_EXPECTED" ]] || echo "$WINE_SRC_SHA256")")" \
+            || die "couldn't get the Wine $SRC_VERSION source"
+        tar xf "$TARBALL" -C "$WORK"
+        if patch -d "$WORK/wine-$SRC_VERSION" -p1 < "$D2D1_PATCH" >/dev/null; then break; fi
+        [[ "$SRC_VERSION" != "$WINE_VERSION_EXPECTED" && $attempt -eq 1 ]] \
+            || die "the Direct2D patch doesn't apply to Wine $SRC_VERSION"
+        warn "the Direct2D patch doesn't apply to Wine $SRC_VERSION; using the $WINE_VERSION_EXPECTED source"
+        SRC_VERSION="$WINE_VERSION_EXPECTED" D2D1_PATCH="$SCRIPT_DIR/src/d2d1-altium.patch"
+    done
     mkdir -p "$WORK/build"
     (
         cd "$WORK/build"
-        "../wine-$WINE_VERSION/configure" --enable-win64 --without-x --without-freetype --without-gstreamer \
+        "../wine-$SRC_VERSION/configure" --enable-win64 --without-x --without-freetype --without-gstreamer \
             --without-cups --without-sane --without-krb5 --without-vulkan --without-opencl --without-pcap \
             --without-usb --without-v4l2 --without-gphoto --without-pulse --without-alsa --without-oss \
             --without-dbus --without-wayland --without-gnutls --without-sdl --without-udev --without-netapi \
@@ -1692,13 +1795,12 @@ if [[ ! -f "$D2D1_DLL" ]]; then
     mv "$WORK/d2d1.dll" "$D2D1_DLL"
 fi
 
-SYS32="$DRIVE_C/windows/system32"
-BACKUP="$PREFIX/.altium-setup-backup"
-mkdir -p "$BACKUP"
 [[ -f "$BACKUP/d2d1.dll" ]] || cp -p "$SYS32/d2d1.dll" "$BACKUP/d2d1.dll"
 cp "$D2D1_DLL" "$SYS32/d2d1.dll"
 cp "$D2D1_DLL" "$AD_DIR/d2d1.dll"
 wine reg add 'HKCU\Software\Wine\AppDefaults\X2.EXE\DllOverrides' /v d2d1 /d native /f >/dev/null
+
+fi
 
 # ---------------------------------------------------------------- msimg32 (hover icon artifacts)
 #
