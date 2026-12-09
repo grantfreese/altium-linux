@@ -78,6 +78,29 @@ Resolved issues:
 - Startup dialogs hidden behind splash screen
 - Hover icon artifacting due to alpha blending problems
 
+Adding a Windows font (e.g. Consolas):
+
+Altium's own font lists (DirectWrite/WPF) only show fonts that are registered in the prefix; Notepad
+lists everything in `C:\windows\Fonts`, so a copied file alone isn't enough. Close Altium first.
+
+- With winetricks (it downloads the font from Microsoft's PowerPoint Viewer; the verb exists in the pinned
+  winetricks, but this route is untested here):
+
+      WINEPREFIX=~/.wine-altium26 sh ~/.cache/altium-linux/winetricks-20260125 consolas
+
+- By hand, from a Windows installation (tested with Consolas; mind the font's license):
+
+      cp /path/to/Windows/Fonts/consola*.ttf ~/.wine-altium26/drive_c/windows/Fonts/
+      export WINEPREFIX=~/.wine-altium26 WINEDEBUG=-all
+      K='HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+      wine reg add "$K" /v 'Consolas (TrueType)' /d consola.ttf /f
+      wine reg add "$K" /v 'Consolas Bold (TrueType)' /d consolab.ttf /f
+      wine reg add "$K" /v 'Consolas Italic (TrueType)' /d consolai.ttf /f
+      wine reg add "$K" /v 'Consolas Bold Italic (TrueType)' /d consolaz.ttf /f
+      wineserver -k
+
+Without the real font, setup maps Consolas to Liberation Mono.
+
 Windows user data export:
 
     powershell -ExecutionPolicy Bypass -File export-windows.ps1
