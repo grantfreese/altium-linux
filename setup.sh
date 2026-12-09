@@ -106,6 +106,7 @@ fi
 FONT_REPLACEMENTS="Segoe UI=Open Sans
 Segoe UI Symbol=DejaVu Sans
 Microsoft Sans Serif=Liberation Sans
+Consolas=Liberation Mono
 Arial Narrow=Liberation Sans Narrow
 Ebrima=Noto Sans Ethiopic
 Yu Gothic UI=Noto Sans CJK JP
