@@ -77,6 +77,11 @@ DOC_ICONS="$AD_DIR/System/DocumentIcons"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# xdg-mime on KDE Plasma 6 calls "qtpaths", which Fedora only installs as "qtpaths6".
+if ! command -v qtpaths >/dev/null && command -v qtpaths6 >/dev/null; then
+    mkdir -p "$TMP/bin" && ln -s "$(command -v qtpaths6)" "$TMP/bin/qtpaths" && PATH="$TMP/bin:$PATH"
+fi
+
 # Stop opening these types with Altium: remove $NAME.desktop from their defaults and associations,
 # and restore the default apps they had before (recorded in PREV_DEFAULTS).
 drop_defaults() {   # <MIME type> ...
@@ -184,6 +189,7 @@ cat > "$LAUNCHER" <<EOF
 export WINEPREFIX="$PREFIX"
 export WINEDEBUG="\${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="winemenubuilder.exe=d"
+export DOTNET_SYSTEM_GLOBALIZATION_USENLS=1
 for arg in "\$@"; do
     shift
     if [ -e "\$arg" ]; then

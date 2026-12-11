@@ -1,0 +1,16 @@
+LIBRARY kernel32.dll
+EXPORTS
+GetModuleHandleW
+GetProcAddress
+VirtualProtect
+SetLastError
+OutputDebugStringA
+CreateThread
+GetCurrentProcess
+FlushInstructionCache
+GetCurrentThreadId
+GetEnvironmentVariableA
+AcquireSRWLockExclusive
+ReleaseSRWLockExclusive
+GetCurrentProcessId
+DisableThreadLibraryCalls
